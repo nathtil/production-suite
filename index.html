@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Production Suite</title>
+<style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Segoe UI',system-ui,-apple-system,sans-serif}#root{min-height:100vh}</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.26.4/babel.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script>
+// Storage adapter — uses localStorage
+window.storage={
+  async get(k){const v=localStorage.getItem(k);if(v===null)throw new Error("Not found");return{key:k,value:v}},
+  async set(k,v){try{localStorage.setItem(k,v);return{key:k,value:v}}catch(e){return null}},
+  async delete(k){try{localStorage.removeItem(k);return{key:k,deleted:true}}catch(e){return null}},
+  async list(p=""){const keys=[];for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(!p||k.startsWith(p))keys.push(k)}return{keys,prefix:p}}
+};
+</script>
+<script type="text/babel" data-type="module">
+const{useState,useRef,useMemo,useEffect,useCallback,Fragment}=React;
+
+const MODES={FILM:"film",ANIM:"animation"};
+const VIEWS={BOARD:"board",GANTT:"gantt",KANBAN:"kanban",STORY:"storyboard",SCRIPT:"script"};
+const FILM_COLORS={"INT/DAY":"#FFFFFF","EXT/DAY":"#FEF08A","INT/NIGHT":"#93C5FD","EXT/NIGHT":"#86EFAC","DAWN/DUSK":"#FDBA74","SPECIAL":"#F0ABFC"};
+const ANIM_STAGES={Layout:"#FEF08A",Blocking:"#FDBA74",Splining:"#93C5FD",Polish:"#86EFAC",Lighting:"#F0ABFC",Comp:"#F9A8D4",Final:"#FFFFFF"};
+const STAGE_ORDER=Object.keys(ANIM_STAGES);
+const COMPLEXITY=["Simple","Medium","Complex","Heavy"];
+const TASK_STATUSES=["Not Started","In Progress","Completed"];
+const STATUS_COLORS={"Not Started":"#64748b","In Progress":"#f59e0b",Completed:"#22c55e"};
+const DEPARTMENTS=["Art","Modeling","Rigging","Animation","FX/Simulation","Lighting","Compositing","Sound/Music","Editorial"];
+const DEPT_COLORS={Art:"#f472b6",Modeling:"#fb923c",Rigging:"#facc15",Animation:"#4ade80","FX/Simulation":"#38bdf8",Lighting:"#a78bfa",Compositing:"#f9a8d4","Sound/Music":"#34d399",Editorial:"#94a3b8"};
+const PROD_PHASES=["Pre-Production","Production","Post-Production"];
+const PHASE_COLORS={"Pre-Production":"#8b5cf6",Production:"#3b82f6","Post-Production":"#f59e0b"};
+const PRIORITY=["Low","Medium","High","Urgent"];
+const P_ICONS={Low:"○",Medium:"◑",High:"●",Urgent:"⚠"};
+const P_COLORS={Low:"#64748b",Medium:"#3b82f6",High:"#f59e0b",Urgent:"#ef4444"};
+const PIPE_T=[
+  {dept:"Art",phase:"Pre-Production",title:"Concept Art",pri:"High",off:-21},
+  {dept:"Editorial",phase:"Pre-Production",title:"Storyboard",pri:"High",off:-18},
+  {dept:"Modeling",phase:"Production",title:"Asset Modeling",pri:"High",off:-14},
+  {dept:"Rigging",phase:"Production",title:"Character Rig",pri:"High",off:-10},
+  {dept:"Animation",phase:"Production",title:"Animation",pri:"High",off:-5},
+  {dept:"FX/Simulation",phase:"Production",title:"FX Pass",pri:"Medium",off:-3},
+  {dept:"Lighting",phase:"Post-Production",title:"Lighting Pass",pri:"Medium",off:0},
+  {dept:"Compositing",phase:"Post-Production",title:"Compositing",pri:"Medium",off:3},
+  {dept:"Sound/Music",phase:"Post-Production",title:"Sound Design",pri:"Low",off:5},
+  {dept:"Editorial",phase:"Post-Production",title:"Final Edit",pri:"High",off:7},
+];
+const SHOT_TYPES=["WS","MS","CU","ECU","OTS","POV","2-Shot","Insert","Aerial","Tracking","Dolly","Crane","Handheld","Static","Other"];
+const CAM_MOVES=["Static","Pan L","Pan R","Tilt Up","Tilt Down","Dolly In","Dolly Out","Zoom In","Zoom Out","Crane Up","Crane Down","Steadicam","Handheld","Orbit","Whip Pan","Rack Focus"];
+const PG_OPTS=["1/8","2/8","3/8","4/8","5/8","6/8","7/8","1","1 1/8","1 2/8","1 3/8","1 4/8","1 5/8","1 6/8","1 7/8","2"];
+
+const THEMES={
+  dark:{bg:"#0f172a",sf:"#1e293b",sf2:"#111827",bd:"#334155",tx:"#e2e8f0",tm:"#94a3b8",td:"#64748b",tf:"#475569",ac:"#3b82f6",dg:"#ef4444",wn:"#f59e0b",ok:"#22c55e",ib:"#0f172a"},
+  light:{bg:"#f8fafc",sf:"#ffffff",sf2:"#f1f5f9",bd:"#e2e8f0",tx:"#0f172a",tm:"#475569",td:"#64748b",tf:"#94a3b8",ac:"#3b82f6",dg:"#ef4444",wn:"#f59e0b",ok:"#22c55e",ib:"#ffffff"},
+};
+
+const uid=()=>Date.now()+Math.random();
+function pgN(p){const s=p.trim().split(" ");if(s.length===2){const[n,d]=s[1].split("/").map(Number);return parseInt(s[0])+n/d;}if(p.includes("/")){const[n,d]=p.split("/").map(Number);return n/d;}return parseFloat(p)||0;}
+function addD(ds,d){const dt=new Date(ds+"T00:00:00");dt.setDate(dt.getDate()+d);return dt;}
+function dBtw(a,b){return Math.round((b-a)/864e5);}
+function fISO(d){return d.toISOString().split("T")[0];}
+
+const mkFS=()=>({id:uid(),type:"strip",sceneNum:"",intExt:"INT/DAY",description:"",pageCount:"1/8",cast:"",location:"",notes:""});
+const mkAS=()=>({id:uid(),type:"strip",shotNum:"",sequence:"",description:"",frames:48,complexity:"Medium",stage:"Layout",assignedTo:"",assets:"",targetDate:"",durationDays:3,notes:""});
+const mkBk=(l="")=>({id:uid(),type:"break",label:l||"— Day Break —"});
+const mkTk=()=>({id:uid(),title:"",department:"Animation",phase:"Production",assignedTo:"",status:"Not Started",priority:"Medium",shotRef:"",notes:"",dueDate:"",srcId:null});
+const mkPn=()=>({id:uid(),panelNum:"",sceneRef:"",shotType:"MS",cameraMove:"Static",action:"",dialogue:"",sfx:"",notes:"",duration:"",imgData:null});
+
+const sampF=[
+  {...mkFS(),id:1,sceneNum:"1",intExt:"INT/DAY",description:"Sarah enters apartment, finds note",pageCount:"2/8",cast:"1",location:"Apartment"},
+  {...mkFS(),id:2,sceneNum:"4",intExt:"INT/DAY",description:"Sarah confronts Mark",pageCount:"4/8",cast:"1, 2",location:"Apartment"},
+  {...mkBk("— Day 1 / Day 2 —"),id:100},
+  {...mkFS(),id:3,sceneNum:"2",intExt:"EXT/DAY",description:"Sarah walks to café",pageCount:"1/8",cast:"1",location:"Main Street"},
+];
+const sampA=[
+  {...mkAS(),id:11,shotNum:"010",sequence:"SEQ01",description:"Wide establishing - forest",frames:72,complexity:"Simple",stage:"Polish",assignedTo:"Alex",targetDate:"2026-03-01",durationDays:2},
+  {...mkAS(),id:12,shotNum:"020",sequence:"SEQ01",description:"Character enters frame",frames:96,complexity:"Medium",stage:"Splining",assignedTo:"Alex",targetDate:"2026-03-05",durationDays:4},
+  {...mkBk("— Week 1 / Week 2 —"),id:200},
+  {...mkAS(),id:13,shotNum:"030",sequence:"SEQ02",description:"Action - runs through village",frames:144,complexity:"Heavy",stage:"Layout",assignedTo:"Jordan",targetDate:"2026-03-15",durationDays:7},
+  {...mkAS(),id:14,shotNum:"040",sequence:"SEQ02",description:"Dialogue with elder",frames:200,complexity:"Complex",stage:"Layout",assignedTo:"Sam",targetDate:"2026-03-18",durationDays:5},
+];
+const sampTk=[
+  {...mkTk(),id:501,title:"Hero concept art",department:"Art",phase:"Pre-Production",assignedTo:"Alex",status:"Completed",priority:"High",dueDate:"2026-02-15"},
+  {...mkTk(),id:502,title:"Hero character model",department:"Modeling",phase:"Production",assignedTo:"Alex",status:"In Progress",priority:"High",dueDate:"2026-03-05"},
+];
+const sampPn=[
+  {...mkPn(),id:901,panelNum:"1A",sceneRef:"1",shotType:"WS",cameraMove:"Static",action:"Sarah walks through the front door.",duration:"3s"},
+  {...mkPn(),id:902,panelNum:"1B",sceneRef:"1",shotType:"CU",cameraMove:"Dolly In",action:"She sees the note.",dialogue:"SARAH: No…",duration:"2s"},
+];
+
+function blankProj(title="Untitled"){return{id:uid(),title,mode:MODES.FILM,strips:[],tasks:[],panels:[],script:{title:"",writer:"",draft:"",draftDate:"",pageCount:"",notes:""},createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};}
+
+async function ldList(){try{const r=await window.storage.get("project-list");return r?JSON.parse(r.value):[];}catch(e){return[];}}
+async function svList(l){try{await window.storage.set("project-list",JSON.stringify(l));}catch(e){}}
+async function ldProj(id){try{const r=await window.storage.get("project:"+id);return r?JSON.parse(r.value):null;}catch(e){return null;}}
+async function svProj(p){try{p.updatedAt=new Date().toISOString();await window.storage.set("project:"+p.id,JSON.stringify(p));}catch(e){}}
+async function dlProj(id){try{await window.storage.delete("project:"+id);}catch(e){}}
+
+// ========== MAIN ==========
+function App(){
+  const[theme,setTheme]=useState("dark");
+  const[screen,setScreen]=useState("loading");
+  const[pList,setPList]=useState([]);
+  const[proj,setProj]=useState(null);
+  const c=THEMES[theme];
+
+  useEffect(()=>{ldList().then(l=>{setPList(l);setScreen("home");});},[]);
+
+  const openProj=async(id)=>{const d=await ldProj(id);if(d){setProj(d);setScreen("editor");}};
+  const createProj=(title,mode,samp)=>{const p=blankProj(title);p.mode=mode;if(samp){p.strips=mode===MODES.FILM?JSON.parse(JSON.stringify(sampF)):JSON.parse(JSON.stringify(sampA));p.tasks=mode===MODES.ANIM?JSON.parse(JSON.stringify(sampTk)):[];p.panels=JSON.parse(JSON.stringify(sampPn));}const nl=[{id:p.id,title:p.title,mode:p.mode,createdAt:p.createdAt,updatedAt:p.updatedAt},...pList];setPList(nl);svList(nl);svProj(p);setProj(p);setScreen("editor");};
+  const saveProj=async(up)=>{const p=up||proj;if(!p)return;await svProj(p);const nl=pList.map(x=>x.id===p.id?{...x,title:p.title,updatedAt:p.updatedAt}:x);setPList(nl);await svList(nl);};
+  const delProj=async(id)=>{await dlProj(id);const nl=pList.filter(x=>x.id!==id);setPList(nl);await svList(nl);if(proj?.id===id){setProj(null);setScreen("home");}};
+  const goHome=()=>{if(proj)saveProj(proj);setScreen("home");};
+
+  const TT=()=><button onClick={()=>setTheme(v=>v==="dark"?"light":"dark")} style={{padding:"6px 12px",borderRadius:6,border:"1px solid "+c.bd,background:c.sf,color:c.tm,fontSize:12,fontWeight:600,cursor:"pointer"}}>{theme==="dark"?"☀ Light":"☾ Dark"}</button>;
+
+  if(screen==="loading")return <div style={{background:c.bg,minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",color:c.tm}}>Loading…</div>;
+  if(screen==="home")return <Home c={c} pList={pList} openProj={openProj} createProj={createProj} delProj={delProj} TT={TT}/>;
+  return <Editor proj={proj} setProj={setProj} saveProj={saveProj} goHome={goHome} c={c} TT={TT} theme={theme}/>;
+}
+
+// ========== HOME ==========
+function Home({c,pList,openProj,createProj,delProj,TT}){
+  const[showNew,setShowNew]=useState(false);
+  const[title,setTitle]=useState("");
+  const[mode,setMode]=useState(MODES.FILM);
+  const[samp,setSamp]=useState(true);
+  const[cDel,setCDel]=useState(null);
+  const B={padding:"8px 16px",borderRadius:6,border:"none",fontWeight:600,fontSize:13,cursor:"pointer"};
+  const P=(a)=>({padding:"4px 12px",borderRadius:99,border:"1px solid "+(a?c.ac:c.bd),background:a?c.ac+"22":"transparent",color:a?c.ac:c.td,fontSize:12,fontWeight:600,cursor:"pointer"});
+  const handleCreate=()=>{if(!title.trim())return;createProj(title.trim(),mode,samp);setTitle("");setShowNew(false);};
+  return(
+    <div style={{background:c.bg,minHeight:"100vh",padding:24,fontFamily:"'Segoe UI',system-ui,sans-serif",color:c.tx}}>
+      <div style={{maxWidth:720,margin:"0 auto"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:32}}>
+          <div>
+            <div style={{fontSize:28,fontWeight:800,letterSpacing:"-1px"}}>Production Suite</div>
+            <div style={{fontSize:13,color:c.tm,marginTop:2}}>Stripboard · Storyboard · Task Board</div>
+          </div>
+          <TT/>
+        </div>
+        {!showNew?<button onClick={()=>setShowNew(true)} style={{...B,background:c.ac,color:"#fff",width:"100%",padding:"14px 20px",fontSize:15,marginBottom:24,borderRadius:10}}>+ New Project</button>:
+        <div style={{background:c.sf,border:"1px solid "+c.bd,borderRadius:12,padding:20,marginBottom:24}}>
+          <div style={{fontSize:16,fontWeight:700,marginBottom:12}}>Create New Project</div>
+          <input style={{background:c.ib,border:"1px solid "+c.bd,borderRadius:4,color:c.tx,padding:"10px 12px",fontSize:15,width:"100%",boxSizing:"border-box",marginBottom:12}} placeholder="Project title…" value={title} onChange={e=>setTitle(e.target.value)} onKeyDown={e=>e.key==="Enter"&&handleCreate()} autoFocus/>
+          <div style={{display:"flex",gap:8,marginBottom:12,alignItems:"center",flexWrap:"wrap"}}>
+            <span style={{fontSize:12,color:c.tm,fontWeight:600}}>Mode:</span>
+            <button style={P(mode===MODES.FILM)} onClick={()=>setMode(MODES.FILM)}>Film</button>
+            <button style={P(mode===MODES.ANIM)} onClick={()=>setMode(MODES.ANIM)}>Animation</button>
+            <label style={{fontSize:12,color:c.tm,cursor:"pointer",display:"flex",alignItems:"center",gap:4,marginLeft:12}}>
+              <input type="checkbox" checked={samp} onChange={e=>setSamp(e.target.checked)}/>Sample data
+            </label>
+          </div>
+          <div style={{display:"flex",gap:8}}>
+            <button onClick={handleCreate} style={{...B,background:c.ac,color:"#fff"}}>Create</button>
+            <button onClick={()=>setShowNew(false)} style={{...B,background:c.sf,color:c.tm,border:"1px solid "+c.bd}}>Cancel</button>
+          </div>
+        </div>}
+        <div style={{fontSize:13,color:c.td,fontWeight:700,textTransform:"uppercase",letterSpacing:1,marginBottom:10}}>Your Projects ({pList.length})</div>
+        {pList.length===0&&<div style={{padding:40,textAlign:"center",color:c.tf,background:c.sf,borderRadius:12}}>No projects yet. Create one to get started.</div>}
+        {pList.map(p=>(
+          <div key={p.id} style={{background:c.sf,border:"1px solid "+c.bd,borderRadius:10,padding:16,marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center",cursor:"pointer"}} onClick={()=>openProj(p.id)}>
+            <div>
+              <div style={{fontSize:15,fontWeight:700}}>{p.title}</div>
+              <div style={{display:"flex",gap:8,marginTop:4,alignItems:"center"}}>
+                <span style={{fontSize:10,padding:"2px 8px",borderRadius:4,background:(p.mode===MODES.FILM?c.ac:"#8b5cf6")+"22",color:p.mode===MODES.FILM?c.ac:"#8b5cf6",fontWeight:700,textTransform:"uppercase"}}>{p.mode}</span>
+                <span style={{fontSize:11,color:c.tf}}>Updated {new Date(p.updatedAt).toLocaleDateString()}</span>
+              </div>
+            </div>
+            <div style={{display:"flex",gap:6}} onClick={e=>e.stopPropagation()}>
+              {cDel===p.id?<Fragment>
+                <button onClick={()=>delProj(p.id)} style={{...B,padding:"6px 12px",fontSize:11,background:"#dc2626",color:"#fff"}}>Confirm</button>
+                <button onClick={()=>setCDel(null)} style={{...B,padding:"6px 12px",fontSize:11,background:c.sf,color:c.tm,border:"1px solid "+c.bd}}>Cancel</button>
+              </Fragment>:<button onClick={()=>setCDel(p.id)} style={{...B,padding:"6px 12px",fontSize:11,background:"transparent",color:c.dg,border:"1px solid "+c.dg+"33"}}>Delete</button>}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ========== EDITOR ==========
+function Editor({proj,setProj,saveProj,goHome,c,TT,theme}){
+  const[view,setView]=useState(VIEWS.BOARD);
+  const[editId,setEditId]=useState(null);
+  const[editTkId,setEditTkId]=useState(null);
+  const[editPnId,setEditPnId]=useState(null);
+  const[editingTitle,setEditingTitle]=useState(false);
+  const[fAn,setFAn]=useState("All");
+  const[fSq,setFSq]=useState("All");
+  const[fSt,setFSt]=useState("All");
+  const[fLo,setFLo]=useState("All");
+  const[fIE,setFIE]=useState("All");
+  const[sortBy,setSortBy]=useState("manual");
+  const[kGrp,setKGrp]=useState("status");
+  const[kfA,setKfA]=useState("All");
+  const[kfD,setKfD]=useState("All");
+  const[kfP,setKfP]=useState("All");
+  const[kfS,setKfS]=useState("All");
+  const[showGen,setShowGen]=useState(false);
+  const[gDepts,setGDepts]=useState(()=>PIPE_T.map(x=>x.dept));
+  const[gScope,setGScope]=useState("all");
+  const[gSel,setGSel]=useState([]);
+  const[gRes,setGRes]=useState(null);
+  const[sLayout,setSLayout]=useState("grid");
+  const[pdfD,setPdfD]=useState(null);
+  const[pdfN,setPdfN]=useState("");
+  const[scrD,setScrD]=useState(null);
+  const[scrN,setScrN]=useState("");
+  const[scrTxt,setScrTxt]=useState(null);
+  const[saveMsg,setSaveMsg]=useState(null);
+  const dI=useRef(null);const dO=useRef(null);const pdfR=useRef(null);const scrRef=useRef(null);const asT=useRef(null);
+
+  const mode=proj.mode;
+  const strips=proj.strips||[];
+  const tasks=proj.tasks||[];
+  const panels=proj.panels||[];
+
+  const upP=useCallback((f,v)=>setProj(p=>({...p,[f]:v})),[setProj]);
+  const upScr=(f,v)=>setProj(p=>({...p,script:{...(p.script||{}),[f]:v}}));
+  const setSt=useCallback(fn=>setProj(p=>({...p,strips:typeof fn==="function"?fn(p.strips||[]):fn})),[setProj]);
+  const setTk=useCallback(fn=>setProj(p=>({...p,tasks:typeof fn==="function"?fn(p.tasks||[]):fn})),[setProj]);
+  const setPn=useCallback(fn=>setProj(p=>({...p,panels:typeof fn==="function"?fn(p.panels||[]):fn})),[setProj]);
+
+  useEffect(()=>{if(!proj)return;if(asT.current)clearTimeout(asT.current);asT.current=setTimeout(()=>{saveProj(proj);setSaveMsg("Saved");setTimeout(()=>setSaveMsg(null),1500);},2000);return()=>clearTimeout(asT.current);},[proj]);
+
+  const oS=strips.filter(s=>s.type==="strip");
+  const anims=useMemo(()=>[...new Set([...oS.map(s=>s.assignedTo),...tasks.map(t=>t.assignedTo)].filter(Boolean))].sort(),[strips,tasks]);
+  const seqs=useMemo(()=>[...new Set(oS.map(s=>s.sequence).filter(Boolean))].sort(),[strips]);
+  const locs=useMemo(()=>[...new Set(oS.map(s=>s.location).filter(Boolean))].sort(),[strips]);
+  const lnkIds=useMemo(()=>new Set(tasks.filter(t=>t.srcId).map(t=>t.srcId)),[tasks]);
+
+  const fStrips=useMemo(()=>{let r=[...strips];if(mode===MODES.ANIM){if(fAn!=="All")r=r.filter(s=>s.type==="break"||s.assignedTo===fAn);if(fSq!=="All")r=r.filter(s=>s.type==="break"||s.sequence===fSq);if(fSt!=="All")r=r.filter(s=>s.type==="break"||s.stage===fSt);}else{if(fLo!=="All")r=r.filter(s=>s.type==="break"||s.location===fLo);if(fIE!=="All")r=r.filter(s=>s.type==="break"||s.intExt===fIE);}let o=[];for(let i=0;i<r.length;i++){if(r[i].type==="break"){if(!o.length||o[o.length-1]?.type==="break")continue;o.push(r[i]);}else o.push(r[i]);}if(o.length&&o[o.length-1]?.type==="break")o.pop();return o;},[strips,mode,fAn,fSq,fSt,fLo,fIE]);
+
+  const sStrips=useMemo(()=>{if(sortBy==="manual")return fStrips;let d=fStrips.filter(s=>s.type==="strip");if(mode===MODES.ANIM){if(sortBy==="sequence")d.sort((a,b)=>(a.sequence+a.shotNum).localeCompare(b.sequence+b.shotNum));else if(sortBy==="stage")d.sort((a,b)=>STAGE_ORDER.indexOf(a.stage)-STAGE_ORDER.indexOf(b.stage));else if(sortBy==="animator")d.sort((a,b)=>a.assignedTo.localeCompare(b.assignedTo));else if(sortBy==="date")d.sort((a,b)=>(a.targetDate||"9").localeCompare(b.targetDate||"9"));}else{if(sortBy==="scene")d.sort((a,b)=>parseInt(a.sceneNum||0)-parseInt(b.sceneNum||0));else if(sortBy==="location")d.sort((a,b)=>(a.location||"").localeCompare(b.location||""));else if(sortBy==="pages")d.sort((a,b)=>pgN(b.pageCount)-pgN(a.pageCount));else if(sortBy==="type")d.sort((a,b)=>a.intExt.localeCompare(b.intExt));}return d;},[fStrips,sortBy,mode]);
+
+  // Ops
+  const addSt=()=>{const s=mode===MODES.FILM?mkFS():mkAS();setSt(p=>[...p,s]);setEditId(s.id);};
+  const addBk=()=>setSt(p=>[...p,mkBk()]);
+  const rmSt=id=>{setSt(p=>p.filter(s=>s.id!==id));if(editId===id)setEditId(null);};
+  const upSt=(id,f,v)=>setSt(p=>p.map(s=>s.id===id?{...s,[f]:v}:s));
+  const dpSt=id=>{const i=strips.findIndex(s=>s.id===id);if(i<0)return;const n=[...strips];n.splice(i+1,0,{...strips[i],id:uid()});setSt(n);};
+  const hDS=i=>{dI.current=i;};const hDE=i=>{dO.current=i;};
+  const hDD=()=>{if(dI.current==null||dO.current==null)return;const n=[...strips];const it=n.splice(dI.current,1)[0];n.splice(dO.current,0,it);setSt(n);dI.current=null;dO.current=null;setSortBy("manual");};
+  const gC=s=>mode===MODES.FILM?(FILM_COLORS[s.intExt]||"#FFF"):(ANIM_STAGES[s.stage]||"#FFF");
+  const addTk=()=>{const x=mkTk();setTk(p=>[...p,x]);setEditTkId(x.id);};
+  const rmTk=id=>{setTk(p=>p.filter(x=>x.id!==id));if(editTkId===id)setEditTkId(null);};
+  const upTk=(id,f,v)=>setTk(p=>p.map(x=>x.id===id?{...x,[f]:v}:x));
+  const cyS=id=>setTk(p=>p.map(x=>{if(x.id!==id)return x;const i=TASK_STATUSES.indexOf(x.status);return{...x,status:TASK_STATUSES[(i+1)%3]};}));
+  const addPn=()=>{const p=mkPn();p.panelNum=String(panels.length+1);setPn(pr=>[...pr,p]);setEditPnId(p.id);};
+  const rmPn=id=>{setPn(p=>p.filter(x=>x.id!==id));if(editPnId===id)setEditPnId(null);};
+  const upPn=(id,f,v)=>setPn(p=>p.map(x=>x.id===id?{...x,[f]:v}:x));
+  const dpPn=id=>{const i=panels.findIndex(x=>x.id===id);if(i<0)return;const n=[...panels];n.splice(i+1,0,{...panels[i],id:uid()});setPn(n);};
+  const mvUp=id=>{const i=panels.findIndex(x=>x.id===id);if(i<=0)return;const n=[...panels];[n[i-1],n[i]]=[n[i],n[i-1]];setPn(n);};
+  const mvDn=id=>{const i=panels.findIndex(x=>x.id===id);if(i<0||i>=panels.length-1)return;const n=[...panels];[n[i],n[i+1]]=[n[i+1],n[i]];setPn(n);};
+  const pnImg=(pid,file)=>{if(!file)return;const r=new FileReader();r.onload=e=>upPn(pid,"imgData",e.target.result);r.readAsDataURL(file);};
+  const hPdf=e=>{const f=e.target.files?.[0];if(!f)return;setPdfN(f.name);const r=new FileReader();r.onload=ev=>setPdfD(ev.target.result);r.readAsDataURL(f);};
+  const hScr=e=>{const f=e.target.files?.[0];if(!f)return;setScrN(f.name);const ext=f.name.split(".").pop().toLowerCase();if(ext==="pdf"){const r=new FileReader();r.onload=ev=>{setScrD(ev.target.result);setScrTxt(null);};r.readAsDataURL(f);}else{const r=new FileReader();r.onload=ev=>{setScrTxt(ev.target.result);setScrD(null);};r.readAsText(f);}};
+
+  // Gen tasks
+  const genTasks=()=>{let ts;if(gScope==="all")ts=oS;else if(gScope==="unlinked")ts=oS.filter(s=>!lnkIds.has(s.id));else ts=oS.filter(s=>gSel.includes(s.id));if(!ts.length){setGRes("No strips.");return;}const tmps=PIPE_T.filter(x=>gDepts.includes(x.dept));if(!tmps.length){setGRes("Select departments.");return;}const nt=[];ts.forEach(st=>{const sl=st.shotNum||"???",sq=st.sequence||"",bd=st.targetDate;tmps.forEach(tm=>{const due=bd?fISO(addD(bd,tm.off)):"";const cm={Simple:"Low",Medium:"Medium",Complex:"High",Heavy:"Urgent"};nt.push({id:uid(),title:tm.title+" — Shot "+sl,department:tm.dept,phase:tm.phase,assignedTo:tm.dept==="Animation"?(st.assignedTo||""):"",status:"Not Started",priority:tm.dept==="Animation"?(cm[st.complexity]||tm.pri):tm.pri,shotRef:sl+(sq?" ("+sq+")":""),notes:st.description||"",dueDate:due,srcId:st.id});});});setTk(p=>[...p,...nt]);setGRes("Generated "+nt.length+" tasks.");setTimeout(()=>setGRes(null),3000);};
+
+  const tPages=mode===MODES.FILM?oS.reduce((a,s)=>a+pgN(s.pageCount),0):null;
+  const tFrames=mode===MODES.ANIM?oS.reduce((a,s)=>a+(parseInt(s.frames)||0),0):null;
+  const isFlt=fAn!=="All"||fSq!=="All"||fSt!=="All"||fLo!=="All"||fIE!=="All";
+  const clrF=()=>{setFAn("All");setFSq("All");setFSt("All");setFLo("All");setFIE("All");setSortBy("manual");};
+  const tStats=useMemo(()=>{const tot=tasks.length,dn=tasks.filter(x=>x.status==="Completed").length,pr=tasks.filter(x=>x.status==="In Progress").length;return{tot,dn,pr,ns:tot-dn-pr,pct:tot?Math.round(dn/tot*100):0};},[tasks]);
+  const kGrps=useMemo(()=>{const ft=tasks.filter(x=>(kfA==="All"||x.assignedTo===kfA)&&(kfD==="All"||x.department===kfD)&&(kfP==="All"||x.phase===kfP)&&(kfS==="All"||x.status===kfS));if(kGrp==="status")return TASK_STATUSES.map(s=>({key:s,label:s,color:STATUS_COLORS[s],tasks:ft.filter(x=>x.status===s)}));if(kGrp==="phase")return PROD_PHASES.map(p=>({key:p,label:p,color:PHASE_COLORS[p],tasks:ft.filter(x=>x.phase===p)}));if(kGrp==="department")return DEPARTMENTS.map(d=>({key:d,label:d,color:DEPT_COLORS[d],tasks:ft.filter(x=>x.department===d)})).filter(g=>g.tasks.length);if(kGrp==="artist"){const a=[...new Set(ft.map(x=>x.assignedTo).filter(Boolean))].sort();return a.map(n=>({key:n,label:n,color:c.ac,tasks:ft.filter(x=>x.assignedTo===n)}));}return[];},[tasks,kGrp,kfA,kfD,kfP,kfS]);
+  const gData=useMemo(()=>{const it=oS.filter(s=>s.targetDate);if(!it.length)return null;const ad=it.flatMap(s=>[new Date(s.targetDate+"T00:00:00"),addD(s.targetDate,s.durationDays||1)]);const mn=new Date(Math.min(...ad)),td=dBtw(mn,new Date(Math.max(...ad)))||1;const ba={};it.forEach(s=>{const k=s.assignedTo||"Unassigned";if(!ba[k])ba[k]=[];ba[k].push(s);});return{mn,td,ba};},[strips]);
+
+  // Exports
+  const exportPDF=()=>{const w=window.open("","_blank");const isA=mode===MODES.ANIM;const sc=proj.script||{};let h='<html><head><title>'+proj.title+'</title><style>body{font-family:Arial,sans-serif;margin:20px;color:#111}h1{font-size:20px}h2{font-size:14px;color:#666;margin-top:20px}table{width:100%;border-collapse:collapse;margin-top:12px;font-size:11px}th{background:#1e293b;color:#fff;padding:6px 8px;text-align:left;font-size:10px;text-transform:uppercase}td{padding:5px 8px;border-bottom:1px solid #ddd}tr.brk td{background:#f59e0b;color:#000;font-weight:700;text-align:center}.pg{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}.pc{border:2px solid #ccc;border-radius:6px;overflow:hidden;page-break-inside:avoid}.pi{width:100%;height:140px;background:#f0f0f0;display:flex;align-items:center;justify-content:center}.pi img{width:100%;height:140px;object-fit:contain}.pb{padding:8px;font-size:11px}.meta{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;font-size:12px;margin:12px 0}.meta dt{font-weight:700;color:#666}.meta dd{margin:0}@media print{body{margin:10px}}</style></head><body>';
+    h+='<h1>'+proj.title+'</h1>';if(sc.title||sc.writer||sc.draft){h+='<dl class="meta">';if(sc.title)h+='<dt>Script</dt><dd>'+sc.title+'</dd>';if(sc.writer)h+='<dt>Writer(s)</dt><dd>'+sc.writer+'</dd>';if(sc.draft)h+='<dt>Draft</dt><dd>'+sc.draft+(sc.draftDate?' — '+sc.draftDate:'')+'</dd>';if(sc.pageCount)h+='<dt>Pages</dt><dd>'+sc.pageCount+'</dd>';if(sc.notes)h+='<dt>Notes</dt><dd>'+sc.notes+'</dd>';h+='</dl>';}
+    h+='<h2>Stripboard</h2><table>';if(isA){h+='<tr><th>Shot</th><th>Seq</th><th>Description</th><th>Frames</th><th>Stage</th><th>Assigned</th></tr>';strips.forEach(s=>{if(s.type==="break")h+='<tr class="brk"><td colspan="6">'+s.label+'</td></tr>';else h+='<tr><td><b>'+s.shotNum+'</b></td><td>'+s.sequence+'</td><td>'+s.description+'</td><td>'+s.frames+'</td><td>'+s.stage+'</td><td>'+s.assignedTo+'</td></tr>';});}else{h+='<tr><th>Scene</th><th>Type</th><th>Description</th><th>Pages</th><th>Cast</th><th>Location</th></tr>';strips.forEach(s=>{if(s.type==="break")h+='<tr class="brk"><td colspan="6">'+s.label+'</td></tr>';else h+='<tr><td><b>'+s.sceneNum+'</b></td><td>'+s.intExt+'</td><td>'+s.description+'</td><td>'+s.pageCount+'</td><td>'+s.cast+'</td><td>'+s.location+'</td></tr>';});}h+='</table>';
+    if(panels.length){h+='<div style="page-break-before:always"></div><h2>Storyboard</h2><div class="pg">';panels.forEach(p=>{h+='<div class="pc"><div class="pi">'+(p.imgData?'<img src="'+p.imgData+'"/>':'Panel '+p.panelNum)+'</div><div class="pb"><b>'+p.panelNum+' — '+p.shotType+'/'+p.cameraMove+'</b>'+(p.action?'<div>'+p.action+'</div>':'')+(p.dialogue?'<div><i>'+p.dialogue+'</i></div>':'')+'</div></div>';});h+='</div>';}
+    if(isA&&tasks.length){h+='<div style="page-break-before:always"></div><h2>Tasks</h2><table><tr><th>Task</th><th>Dept</th><th>Status</th><th>Assigned</th><th>Due</th></tr>';tasks.forEach(x=>{h+='<tr><td>'+x.title+'</td><td>'+x.department+'</td><td>'+x.status+'</td><td>'+x.assignedTo+'</td><td>'+x.dueDate+'</td></tr>';});h+='</table>';}h+='</body></html>';w.document.write(h);w.document.close();setTimeout(()=>w.print(),500);};
+  const exportCSV=()=>{const d=oS;let hd,r;if(mode===MODES.FILM){hd=["Scene","Type","Description","Pages","Cast","Location"];r=d.map(s=>[s.sceneNum,s.intExt,s.description,s.pageCount,s.cast,s.location]);}else{hd=["Shot","Seq","Description","Frames","Stage","Assigned","Target"];r=d.map(s=>[s.shotNum,s.sequence,s.description,s.frames,s.stage,s.assignedTo,s.targetDate]);}const csv=[hd,...r].map(x=>x.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(",")).join("\n");const bl=new Blob([csv],{type:"text/csv"});const a=document.createElement("a");a.href=URL.createObjectURL(bl);a.download=proj.title.replace(/\s+/g,"_")+".csv";a.click();};
+
+  // Styles
+  const I={background:c.ib,border:"1px solid "+c.bd,borderRadius:4,color:c.tx,padding:"6px 8px",fontSize:13,width:"100%",boxSizing:"border-box"};
+  const B={padding:"8px 16px",borderRadius:6,border:"none",fontWeight:600,fontSize:13,cursor:"pointer"};
+  const L={display:"flex",flexDirection:"column",gap:3,fontSize:11,color:c.tm,fontWeight:600,textTransform:"uppercase",letterSpacing:.3};
+  const P=a=>({padding:"4px 12px",borderRadius:99,border:"1px solid "+(a?c.ac:c.bd),background:a?c.ac+"22":"transparent",color:a?c.ac:c.td,fontSize:12,fontWeight:600,cursor:"pointer",whiteSpace:"nowrap"});
+  const T={background:"transparent",border:"none",cursor:"pointer",fontSize:15,fontWeight:700,padding:"0 4px",lineHeight:1};
+  const sR={display:"flex",alignItems:"center",gap:8,padding:"6px 12px",borderRadius:4,fontSize:13,minHeight:34};
+  const Stat=({label,value,color})=><div style={{background:c.sf,padding:"8px 14px",borderRadius:8,minWidth:68,borderLeft:color?"3px solid "+color:"none"}}><div style={{fontSize:10,color:c.td,textTransform:"uppercase",letterSpacing:.5}}>{label}</div><div style={{fontSize:17,fontWeight:700}}>{value}</div></div>;
+
+  const GanttView=()=>{
+    if(!gData)return <div style={{padding:40,textAlign:"center",color:c.tf}}>Add target dates to see timeline.</div>;
+    const{mn,td,ba}=gData;const cW=Math.max(28,Math.min(55,680/td));const tW=(td+1)*cW;const days=[];for(let i=0;i<=td;i++){const d=new Date(mn);d.setDate(d.getDate()+i);days.push(d);}const today=new Date();today.setHours(0,0,0,0);const todayOff=dBtw(mn,today);
+    return(<div style={{overflowX:"auto",marginTop:8}}><div style={{minWidth:tW+160,position:"relative"}}>
+      <div style={{display:"flex",marginLeft:150,borderBottom:"1px solid "+c.bd,marginBottom:4}}>{days.map((d,i)=><div key={i} style={{width:cW,minWidth:cW,textAlign:"center",fontSize:9,color:d.getDay()===0||d.getDay()===6?c.tf:c.tm,fontWeight:d.getDay()===1?700:400,padding:"4px 0"}}>{d.getDate()}<br/><span style={{fontSize:8}}>{d.toLocaleDateString("en-US",{month:"short"})}</span></div>)}</div>
+      {Object.keys(ba).sort().map(an=><div key={an}><div style={{fontSize:12,fontWeight:700,padding:"8px 0 4px 8px"}}>{an}</div>{ba[an].map(s=>{const off=dBtw(mn,new Date(s.targetDate+"T00:00:00"));const dur=s.durationDays||1;return(<div key={s.id} style={{display:"flex",alignItems:"center",height:28}}><div style={{width:150,minWidth:150,fontSize:10,color:c.tm,paddingLeft:16,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{s.shotNum} — {s.description.slice(0,22)}</div><div style={{position:"relative",flex:1,height:22}}><div style={{position:"absolute",left:off*cW+2,width:dur*cW-4,height:18,top:2,background:ANIM_STAGES[s.stage]||"#64748b",borderRadius:4,display:"flex",alignItems:"center",justifyContent:"center",fontSize:9,fontWeight:700,color:"#0f172a",overflow:"hidden",whiteSpace:"nowrap"}}>{s.stage} · {s.frames}f</div></div></div>);})}</div>)}
+      {todayOff>=0&&todayOff<=td&&<div style={{position:"absolute",left:150+todayOff*cW+cW/2,top:0,bottom:0,width:2,background:"#ef4444",opacity:.7,pointerEvents:"none"}}><div style={{position:"absolute",top:-2,left:-14,fontSize:9,color:"#ef4444",fontWeight:700}}>TODAY</div></div>}
+    </div></div>);
+  };
+
+  // ===== RENDER =====
+  return(
+    <div style={{fontFamily:"'Segoe UI',system-ui,sans-serif",background:c.bg,color:c.tx,minHeight:"100vh",padding:20}}>
+      {/* Header */}
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:16,flexWrap:"wrap",gap:10}}>
+        <div style={{display:"flex",alignItems:"center",gap:10}}>
+          <button onClick={goHome} style={{...B,padding:"6px 12px",background:c.sf,color:c.tm,border:"1px solid "+c.bd,fontSize:12}}>← Projects</button>
+          <div style={{fontSize:20,fontWeight:700}}>
+            {editingTitle?<input style={{...I,fontSize:18,fontWeight:700,width:240}} value={proj.title} onChange={e=>upP("title",e.target.value)} onBlur={()=>setEditingTitle(false)} onKeyDown={e=>e.key==="Enter"&&setEditingTitle(false)} autoFocus/>
+            :<span onClick={()=>setEditingTitle(true)} style={{cursor:"pointer",borderBottom:"1px dashed "+c.bd}}>{proj.title}</span>}
+          </div>
+          <span style={{fontSize:10,background:c.sf,padding:"3px 8px",borderRadius:99,color:c.tm,fontWeight:600,textTransform:"uppercase"}}>{mode}</span>
+          {saveMsg&&<span style={{fontSize:11,color:c.ok,fontWeight:600}}>{saveMsg}</span>}
+        </div>
+        <TT/>
+      </div>
+
+      {/* Tabs */}
+      <div style={{display:"flex",gap:6,marginBottom:14}}>
+        {[["Script",VIEWS.SCRIPT],["Stripboard",VIEWS.BOARD],["Storyboard",VIEWS.STORY],...(mode===MODES.ANIM?[["Gantt",VIEWS.GANTT],["Tasks",VIEWS.KANBAN]]:[])].map(([l,v])=>
+          <button key={v} onClick={()=>setView(v)} style={{...B,padding:"6px 14px",background:view===v?c.sf:c.sf2,color:view===v?c.tx:c.td,border:view===v?"1px solid "+c.bd:"1px solid transparent"}}>{l}</button>
+        )}
+      </div>
+
+      {/* ===== SCRIPT ===== */}
+      {view===VIEWS.SCRIPT&&<div>
+        <div style={{display:"flex",gap:16,flexWrap:"wrap"}}>
+          <div style={{flex:"1 1 55%",minWidth:300}}>
+            <div style={{background:c.sf2,borderRadius:10,padding:16,marginBottom:16}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+                <div style={{fontSize:16,fontWeight:700}}>Screenplay / Script</div>
+                <div style={{display:"flex",gap:8}}>
+                  {(scrD||scrTxt)&&<button onClick={()=>{setScrD(null);setScrTxt(null);setScrN("");}} style={{...B,padding:"4px 12px",fontSize:11,background:c.sf,color:c.dg}}>Remove</button>}
+                  <button onClick={()=>scrRef.current?.click()} style={{...B,padding:"6px 14px",fontSize:12,background:c.sf,color:c.tx,border:"1px solid "+c.bd}}>{(scrD||scrTxt)?"Replace":"Upload Script"}</button>
+                  <input ref={scrRef} type="file" accept=".pdf,.fdx,.fountain,.txt,.html" onChange={hScr} style={{display:"none"}}/>
+                </div>
+              </div>
+              {scrD?<div><div style={{fontSize:12,color:c.tm,marginBottom:8}}>{scrN}</div><iframe src={scrD} style={{width:"100%",height:560,borderRadius:8,border:"1px solid "+c.bd,background:"#fff"}} title="Script"/></div>
+              :scrTxt?<div><div style={{fontSize:12,color:c.tm,marginBottom:8}}>{scrN}</div><pre style={{background:theme==="dark"?"#1a1a2e":"#fff",color:theme==="dark"?"#e0e0e0":"#111",padding:20,borderRadius:8,border:"1px solid "+c.bd,maxHeight:560,overflowY:"auto",fontSize:12,lineHeight:1.7,fontFamily:"'Courier New',Courier,monospace",whiteSpace:"pre-wrap",wordWrap:"break-word"}}>{scrTxt}</pre></div>
+              :<div style={{border:"2px dashed "+c.bd,borderRadius:8,padding:48,textAlign:"center",color:c.tf}}>
+                <div style={{fontSize:36,marginBottom:10}}>&#128221;</div>
+                <div style={{fontSize:14,fontWeight:600,marginBottom:6}}>Upload your screenplay</div>
+                <div style={{fontSize:12,marginBottom:4}}>Supported: PDF, Final Draft (.fdx), Fountain, Plain Text</div>
+                <button onClick={()=>scrRef.current?.click()} style={{...B,background:c.ac,color:"#fff",marginTop:16,padding:"10px 24px"}}>Choose File</button>
+              </div>}
+            </div>
+          </div>
+          <div style={{flex:"1 1 35%",minWidth:260}}>
+            <div style={{background:c.sf2,borderRadius:10,padding:16,marginBottom:16}}>
+              <div style={{fontSize:14,fontWeight:700,marginBottom:12}}>Script Details</div>
+              <div style={{display:"flex",flexDirection:"column",gap:10}}>
+                <label style={L}>Script Title <input style={I} value={proj.script?.title||""} onChange={e=>upScr("title",e.target.value)} placeholder="e.g. The Forest Guardian"/></label>
+                <label style={L}>Writer(s) <input style={I} value={proj.script?.writer||""} onChange={e=>upScr("writer",e.target.value)} placeholder="e.g. Jane Smith"/></label>
+                <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+                  <label style={L}>Draft <input style={I} value={proj.script?.draft||""} onChange={e=>upScr("draft",e.target.value)} placeholder="3rd Draft"/></label>
+                  <label style={L}>Date <input style={I} type="date" value={proj.script?.draftDate||""} onChange={e=>upScr("draftDate",e.target.value)}/></label>
+                </div>
+                <label style={L}>Page Count <input style={I} type="number" value={proj.script?.pageCount||""} onChange={e=>upScr("pageCount",e.target.value)}/></label>
+                <label style={L}>Notes <textarea style={{...I,minHeight:80,fontFamily:"inherit"}} value={proj.script?.notes||""} onChange={e=>upScr("notes",e.target.value)} placeholder="Logline, synopsis, revision notes…" rows={4}/></label>
+              </div>
+            </div>
+            <div style={{background:c.sf2,borderRadius:10,padding:16}}>
+              <div style={{fontSize:14,fontWeight:700,marginBottom:10}}>Breakdown Checklist</div>
+              <div style={{fontSize:12,color:c.tm,lineHeight:1.8}}>
+                {["Scene numbers marked","Locations identified","Cast tagged per scene","INT/EXT & Day/Night noted","Page counts in eighths","Props & wardrobe flagged","VFX/SFX shots marked","Stunts & special needs noted","Music cues identified","Continuity notes added"].map((item,i)=>
+                  <div key={i} style={{display:"flex",alignItems:"center",gap:8,padding:"2px 0"}}><div style={{width:16,height:16,borderRadius:3,border:"2px solid "+c.bd,flexShrink:0}}/><span>{item}</span></div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>}
+
+      {/* ===== STORYBOARD ===== */}
+      {view===VIEWS.STORY&&<div>
+        <div style={{background:c.sf2,borderRadius:10,padding:16,marginBottom:16}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
+            <div style={{fontSize:14,fontWeight:700}}>Reference PDF</div>
+            <div style={{display:"flex",gap:8}}>
+              {pdfD&&<button onClick={()=>{setPdfD(null);setPdfN("");}} style={{...B,padding:"4px 12px",fontSize:11,background:c.sf,color:c.dg}}>Remove</button>}
+              <button onClick={()=>pdfR.current?.click()} style={{...B,padding:"6px 14px",fontSize:12,background:c.sf,color:c.tx,border:"1px solid "+c.bd}}>{pdfD?"Replace":"Upload PDF"}</button>
+              <input ref={pdfR} type="file" accept=".pdf" onChange={hPdf} style={{display:"none"}}/>
+            </div>
+          </div>
+          {pdfD?<div><div style={{fontSize:12,color:c.tm,marginBottom:8}}>{pdfN}</div><iframe src={pdfD} style={{width:"100%",height:450,borderRadius:8,border:"1px solid "+c.bd,background:"#fff"}} title="PDF"/></div>
+          :<div style={{border:"2px dashed "+c.bd,borderRadius:8,padding:32,textAlign:"center",color:c.tf}}><div style={{fontSize:28,marginBottom:8}}>&#128196;</div><div style={{fontSize:13}}>Upload a storyboard PDF</div></div>}
+        </div>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12,flexWrap:"wrap",gap:8}}>
+          <div style={{display:"flex",alignItems:"center",gap:8}}><div style={{fontSize:14,fontWeight:700}}>Panels</div><span style={{background:c.sf,color:c.tm,fontSize:11,fontWeight:700,padding:"2px 10px",borderRadius:99}}>{panels.length}</span></div>
+          <div style={{display:"flex",gap:6}}><button style={P(sLayout==="grid")} onClick={()=>setSLayout("grid")}>Grid</button><button style={P(sLayout==="list")} onClick={()=>setSLayout("list")}>List</button></div>
+        </div>
+        <div style={sLayout==="grid"?{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(270px,1fr))",gap:12}:{display:"flex",flexDirection:"column",gap:10}}>
+          {panels.map((p,idx)=>{const isE=editPnId===p.id;return(
+            <div key={p.id} style={{background:c.sf2,borderRadius:10,overflow:"hidden",border:isE?"1px solid "+c.ac:"1px solid "+c.bd}}>
+              <div style={{position:"relative",width:"100%",aspectRatio:"16/9",background:c.bg,display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer"}} onClick={()=>{const inp=document.createElement("input");inp.type="file";inp.accept="image/*";inp.onchange=e=>pnImg(p.id,e.target.files?.[0]);inp.click();}}>
+                {p.imgData?<img src={p.imgData} style={{width:"100%",height:"100%",objectFit:"contain"}} alt=""/>:<div style={{textAlign:"center",color:c.tf}}><div style={{fontSize:24}}>&#127912;</div><div style={{fontSize:11,marginTop:4}}>Click to add sketch</div></div>}
+                <div style={{position:"absolute",top:6,left:6,background:c.bg+"CC",padding:"2px 8px",borderRadius:4,fontSize:11,fontWeight:700}}>{p.panelNum||"#"+(idx+1)}</div>
+                <div style={{position:"absolute",top:6,right:6,background:c.ac+"CC",padding:"2px 8px",borderRadius:4,fontSize:10,fontWeight:700,color:"#fff"}}>{p.shotType}/{p.cameraMove}</div>
+              </div>
+              <div onClick={()=>setEditPnId(isE?null:p.id)} style={{padding:10,cursor:"pointer"}}>
+                {p.sceneRef&&<div style={{fontSize:10,color:c.td,marginBottom:2}}>Scene {p.sceneRef}{p.duration&&" · "+p.duration}</div>}
+                {p.action&&<div style={{fontSize:12,marginBottom:4}}>{p.action}</div>}
+                {p.dialogue&&<div style={{fontSize:11,color:c.wn,fontStyle:"italic"}}>{p.dialogue}</div>}
+                {p.sfx&&<div style={{fontSize:10,color:"#38bdf8",marginTop:2}}>SFX: {p.sfx}</div>}
+                <div style={{display:"flex",gap:4,marginTop:6,justifyContent:"flex-end"}}>
+                  <button onClick={e=>{e.stopPropagation();mvUp(p.id);}} style={{...T,color:c.tm,fontSize:12}}>▲</button>
+                  <button onClick={e=>{e.stopPropagation();mvDn(p.id);}} style={{...T,color:c.tm,fontSize:12}}>▼</button>
+                  <button onClick={e=>{e.stopPropagation();dpPn(p.id);}} style={{...T,color:c.tm}}>⧉</button>
+                  <button onClick={e=>{e.stopPropagation();rmPn(p.id);}} style={{...T,color:c.dg}}>✕</button>
+                </div>
+              </div>
+              {isE&&<div style={{padding:12,borderTop:"1px solid "+c.bd,display:"grid",gridTemplateColumns:"1fr 1fr",gap:6}}>
+                <label style={L}>Panel # <input style={I} value={p.panelNum} onChange={e=>upPn(p.id,"panelNum",e.target.value)}/></label>
+                <label style={L}>Scene Ref <input style={I} value={p.sceneRef} onChange={e=>upPn(p.id,"sceneRef",e.target.value)}/></label>
+                <label style={L}>Shot <select style={I} value={p.shotType} onChange={e=>upPn(p.id,"shotType",e.target.value)}>{SHOT_TYPES.map(s=><option key={s}>{s}</option>)}</select></label>
+                <label style={L}>Camera <select style={I} value={p.cameraMove} onChange={e=>upPn(p.id,"cameraMove",e.target.value)}>{CAM_MOVES.map(m=><option key={m}>{m}</option>)}</select></label>
+                <label style={{...L,gridColumn:"1/3"}}>Action <textarea style={{...I,minHeight:40}} value={p.action} onChange={e=>upPn(p.id,"action",e.target.value)} rows={2}/></label>
+                <label style={{...L,gridColumn:"1/3"}}>Dialogue <textarea style={{...I,minHeight:40}} value={p.dialogue} onChange={e=>upPn(p.id,"dialogue",e.target.value)} rows={2}/></label>
+                <label style={L}>SFX <input style={I} value={p.sfx} onChange={e=>upPn(p.id,"sfx",e.target.value)}/></label>
+                <label style={L}>Duration <input style={I} value={p.duration} onChange={e=>upPn(p.id,"duration",e.target.value)}/></label>
+                <label style={{...L,gridColumn:"1/3"}}>Notes <input style={I} value={p.notes} onChange={e=>upPn(p.id,"notes",e.target.value)}/></label>
+              </div>}
+            </div>);})}
+        </div>
+        <div style={{display:"flex",gap:8,marginTop:14}}><button onClick={addPn} style={{...B,background:c.ac,color:"#fff"}}>+ Add Panel</button><button onClick={()=>setPn([])} style={{...B,background:c.sf,color:c.dg}}>Clear</button></div>
+      </div>}
+
+      {/* ===== GANTT ===== */}
+      {view===VIEWS.GANTT&&mode===MODES.ANIM&&<div>
+        <div style={{display:"flex",gap:14,marginBottom:14,flexWrap:"wrap"}}><Stat label="Strips" value={oS.length}/><Stat label="Frames" value={tFrames}/><Stat label="Duration" value={(tFrames/24).toFixed(1)+"s"}/></div>
+        <GanttView/>
+      </div>}
+
+      {/* ===== KANBAN ===== */}
+      {view===VIEWS.KANBAN&&mode===MODES.ANIM&&<div>
+        <div style={{display:"flex",gap:12,marginBottom:14,flexWrap:"wrap"}}>
+          <Stat label="Total" value={tStats.tot}/><Stat label="Done" value={tStats.dn} color="#22c55e"/><Stat label="Active" value={tStats.pr} color="#f59e0b"/>
+          <div style={{background:c.sf,padding:"8px 14px",borderRadius:8,minWidth:90,display:"flex",flexDirection:"column",justifyContent:"center"}}><div style={{fontSize:10,color:c.td,textTransform:"uppercase",marginBottom:4}}>Progress</div><div style={{background:c.bg,borderRadius:99,height:10,overflow:"hidden"}}><div style={{height:"100%",width:tStats.pct+"%",background:"linear-gradient(90deg,#22c55e,#4ade80)",borderRadius:99}}/></div><div style={{fontSize:12,fontWeight:700,marginTop:2}}>{tStats.pct}%</div></div>
+          <div style={{marginLeft:"auto"}}><button onClick={()=>setShowGen(p=>!p)} style={{...B,background:c.ok+"22",color:c.ok,fontSize:12,padding:"6px 14px",border:"1px solid "+c.ok+"44"}}>Generate from Strips</button></div>
+        </div>
+        {showGen&&<div style={{background:c.sf2,border:"1px solid "+c.bd,borderRadius:10,padding:16,marginBottom:16}}>
+          <div style={{display:"flex",justifyContent:"space-between",marginBottom:12}}><div style={{fontWeight:700}}>Generate Tasks</div><button onClick={()=>setShowGen(false)} style={{...T,color:c.td}}>✕</button></div>
+          <div style={{display:"flex",gap:6,marginBottom:12,flexWrap:"wrap"}}><button style={P(gScope==="all")} onClick={()=>setGScope("all")}>All ({oS.length})</button><button style={P(gScope==="unlinked")} onClick={()=>setGScope("unlinked")}>New Only</button><button style={P(gScope==="selected")} onClick={()=>setGScope("selected")}>Select</button></div>
+          {gScope==="selected"&&<div style={{maxHeight:120,overflowY:"auto",background:c.bg,borderRadius:6,padding:8,marginBottom:12}}>{oS.map(s=><label key={s.id} style={{display:"flex",alignItems:"center",gap:6,padding:"2px 0",fontSize:12,cursor:"pointer"}}><input type="checkbox" checked={gSel.includes(s.id)} onChange={()=>setGSel(p=>p.includes(s.id)?p.filter(x=>x!==s.id):[...p,s.id])}/><b>{s.shotNum}</b><span style={{color:c.tm}}>{s.description?.slice(0,30)}</span></label>)}</div>}
+          <div style={{display:"flex",gap:6,marginBottom:12,flexWrap:"wrap"}}>{PIPE_T.map(x=>x.dept).filter((v,i,a)=>a.indexOf(v)===i).map(d=><button key={d} onClick={()=>setGDepts(p=>p.includes(d)?p.filter(x=>x!==d):[...p,d])} style={{padding:"4px 10px",borderRadius:6,border:"1px solid "+(gDepts.includes(d)?DEPT_COLORS[d]:c.bd),background:gDepts.includes(d)?DEPT_COLORS[d]+"22":"transparent",color:gDepts.includes(d)?DEPT_COLORS[d]:c.tf,fontSize:11,fontWeight:600,cursor:"pointer"}}>{d}</button>)}</div>
+          <div style={{display:"flex",gap:8,alignItems:"center"}}><button onClick={genTasks} style={{...B,background:c.ok,color:"#052e16",fontWeight:700}}>Generate</button>{tasks.some(x=>x.srcId)&&<button onClick={()=>setTk(p=>p.filter(x=>!x.srcId))} style={{...B,background:c.sf,color:c.dg,fontSize:12}}>Clear Auto</button>}{gRes&&<span style={{fontSize:12,color:c.ok,fontWeight:600}}>{gRes}</span>}</div>
+        </div>}
+        <div style={{background:c.sf,borderRadius:8,padding:10,marginBottom:12,display:"flex",flexWrap:"wrap",gap:10,alignItems:"center"}}>
+          <span style={{fontSize:10,fontWeight:700,color:c.td,textTransform:"uppercase"}}>Group</span>
+          {[["status","Status"],["phase","Phase"],["department","Dept"],["artist","Artist"]].map(([v,l])=><button key={v} style={P(kGrp===v)} onClick={()=>setKGrp(v)}>{l}</button>)}
+          <span style={{width:1,height:20,background:c.bd}}/>
+          <select style={{...I,width:"auto",padding:"3px 8px",fontSize:11}} value={kfA} onChange={e=>setKfA(e.target.value)}><option value="All">Artists</option>{anims.map(a=><option key={a}>{a}</option>)}</select>
+          <select style={{...I,width:"auto",padding:"3px 8px",fontSize:11}} value={kfD} onChange={e=>setKfD(e.target.value)}><option value="All">Depts</option>{DEPARTMENTS.map(d=><option key={d}>{d}</option>)}</select>
+          <select style={{...I,width:"auto",padding:"3px 8px",fontSize:11}} value={kfS} onChange={e=>setKfS(e.target.value)}><option value="All">Status</option>{TASK_STATUSES.map(s=><option key={s}>{s}</option>)}</select>
+        </div>
+        <div style={{display:"flex",gap:12,overflowX:"auto",paddingBottom:8,alignItems:"flex-start"}}>
+          {kGrps.map(g=><div key={g.key} style={{minWidth:240,maxWidth:290,flex:"1 0 240px",background:c.sf2,borderRadius:10,overflow:"hidden"}}>
+            <div style={{padding:"10px 14px",borderBottom:"3px solid "+g.color,display:"flex",justifyContent:"space-between",alignItems:"center"}}><span style={{fontWeight:700,fontSize:13}}>{g.label}</span><span style={{background:g.color+"33",color:g.color,fontSize:11,fontWeight:700,padding:"2px 8px",borderRadius:99}}>{g.tasks.length}</span></div>
+            <div style={{padding:8,display:"flex",flexDirection:"column",gap:6,maxHeight:460,overflowY:"auto"}}>
+              {g.tasks.map(x=>{const isE=editTkId===x.id;return(
+                <div key={x.id} style={{background:c.sf,borderRadius:8,overflow:"hidden",border:isE?"1px solid "+c.ac:"1px solid "+c.bd}}>
+                  <div onClick={()=>setEditTkId(isE?null:x.id)} style={{padding:10,cursor:"pointer"}}>
+                    <div style={{display:"flex",justifyContent:"space-between",marginBottom:4}}><span style={{fontWeight:600,fontSize:12,flex:1}}>{x.title||"Untitled"}</span><button onClick={e=>{e.stopPropagation();rmTk(x.id);}} style={{...T,color:c.dg,fontSize:13}}>✕</button></div>
+                    <div style={{display:"flex",gap:4,flexWrap:"wrap"}}><span style={{fontSize:10,padding:"1px 6px",borderRadius:4,background:DEPT_COLORS[x.department]+"22",color:DEPT_COLORS[x.department],fontWeight:600}}>{x.department}</span><span style={{fontSize:10,color:P_COLORS[x.priority],fontWeight:600}}>{P_ICONS[x.priority]} {x.priority}</span>{x.srcId&&<span style={{fontSize:9,padding:"1px 5px",borderRadius:3,background:"#22c55e22",color:"#22c55e",fontWeight:600}}>auto</span>}</div>
+                    <div style={{display:"flex",justifyContent:"space-between",marginTop:5}}><span style={{fontSize:11,color:c.tm}}>{x.assignedTo||"Unassigned"}</span><button onClick={e=>{e.stopPropagation();cyS(x.id);}} style={{fontSize:10,padding:"2px 8px",borderRadius:99,border:"none",cursor:"pointer",fontWeight:600,background:STATUS_COLORS[x.status]+"22",color:STATUS_COLORS[x.status]}}>{x.status}</button></div>
+                    {x.dueDate&&<div style={{fontSize:10,color:c.tf,marginTop:3}}>Due: {x.dueDate}</div>}
+                  </div>
+                  {isE&&<div style={{padding:10,borderTop:"1px solid "+c.bd,display:"grid",gridTemplateColumns:"1fr 1fr",gap:6}}>
+                    <label style={{...L,gridColumn:"1/3"}}>Title <input style={I} value={x.title} onChange={e=>upTk(x.id,"title",e.target.value)}/></label>
+                    <label style={L}>Dept <select style={I} value={x.department} onChange={e=>upTk(x.id,"department",e.target.value)}>{DEPARTMENTS.map(d=><option key={d}>{d}</option>)}</select></label>
+                    <label style={L}>Phase <select style={I} value={x.phase} onChange={e=>upTk(x.id,"phase",e.target.value)}>{PROD_PHASES.map(p=><option key={p}>{p}</option>)}</select></label>
+                    <label style={L}>Assigned <input style={I} value={x.assignedTo} onChange={e=>upTk(x.id,"assignedTo",e.target.value)}/></label>
+                    <label style={L}>Status <select style={I} value={x.status} onChange={e=>upTk(x.id,"status",e.target.value)}>{TASK_STATUSES.map(s=><option key={s}>{s}</option>)}</select></label>
+                    <label style={L}>Priority <select style={I} value={x.priority} onChange={e=>upTk(x.id,"priority",e.target.value)}>{PRIORITY.map(p=><option key={p}>{p}</option>)}</select></label>
+                    <label style={L}>Due <input style={I} type="date" value={x.dueDate} onChange={e=>upTk(x.id,"dueDate",e.target.value)}/></label>
+                  </div>}
+                </div>);})}
+              {g.tasks.length===0&&<div style={{padding:16,textAlign:"center",color:c.tf,fontSize:12}}>No tasks</div>}
+            </div>
+          </div>)}
+        </div>
+        <div style={{marginTop:12}}><button onClick={addTk} style={{...B,background:c.ac,color:"#fff"}}>+ Add Task</button></div>
+      </div>}
+
+      {/* ===== STRIPBOARD ===== */}
+      {view===VIEWS.BOARD&&<div>
+        <div style={{display:"flex",gap:14,marginBottom:14,flexWrap:"wrap"}}>
+          <Stat label="Strips" value={oS.length}/>
+          <Stat label={mode===MODES.FILM?"Days":"Milestones"} value={strips.filter(s=>s.type==="break").length+1}/>
+          {mode===MODES.FILM&&<Stat label="Pages" value={tPages.toFixed(1)}/>}
+          {mode===MODES.ANIM&&<Fragment><Stat label="Frames" value={tFrames}/><Stat label="Duration" value={(tFrames/24).toFixed(1)+"s"}/></Fragment>}
+        </div>
+        <div style={{background:c.sf,borderRadius:8,padding:10,marginBottom:12,display:"flex",flexWrap:"wrap",gap:10,alignItems:"center"}}>
+          <span style={{fontSize:10,fontWeight:700,color:c.td,textTransform:"uppercase"}}>Filter</span>
+          {mode===MODES.ANIM?<Fragment>
+            <select style={{...I,width:"auto",padding:"3px 8px",fontSize:11}} value={fAn} onChange={e=>setFAn(e.target.value)}><option value="All">All Animators</option>{anims.map(a=><option key={a}>{a}</option>)}</select>
+            <select style={{...I,width:"auto",padding:"3px 8px",fontSize:11}} value={fSq} onChange={e=>setFSq(e.target.value)}><option value="All">All Sequences</option>{seqs.map(a=><option key={a}>{a}</option>)}</select>
+            <select style={{...I,width:"auto",padding:"3px 8px",fontSize:11}} value={fSt} onChange={e=>setFSt(e.target.value)}><option value="All">All Stages</option>{STAGE_ORDER.map(a=><option key={a}>{a}</option>)}</select>
+          </Fragment>:<Fragment>
+            <select style={{...I,width:"auto",padding:"3px 8px",fontSize:11}} value={fLo} onChange={e=>setFLo(e.target.value)}><option value="All">All Locations</option>{locs.map(a=><option key={a}>{a}</option>)}</select>
+            <select style={{...I,width:"auto",padding:"3px 8px",fontSize:11}} value={fIE} onChange={e=>setFIE(e.target.value)}><option value="All">All Types</option>{Object.keys(FILM_COLORS).map(a=><option key={a}>{a}</option>)}</select>
+          </Fragment>}
+          {isFlt&&<button onClick={clrF} style={{...B,padding:"4px 10px",fontSize:11,background:c.dg,color:"#fff"}}>Clear</button>}
+          <div style={{marginLeft:"auto",display:"flex",gap:6,alignItems:"center"}}>
+            <span style={{fontSize:10,fontWeight:700,color:c.td,textTransform:"uppercase"}}>Sort</span>
+            {(mode===MODES.ANIM?[["manual","Manual"],["sequence","Seq"],["stage","Stage"],["animator","Artist"],["date","Date"]]:[["manual","Manual"],["scene","Scene"],["location","Loc"],["pages","Pages"],["type","Type"]]).map(([v,l])=><button key={v} style={P(sortBy===v)} onClick={()=>setSortBy(v)}>{l}</button>)}
+          </div>
+        </div>
+        <div style={{display:"flex",gap:8,marginBottom:10,flexWrap:"wrap"}}>{Object.entries(mode===MODES.FILM?FILM_COLORS:ANIM_STAGES).map(([k,v])=><div key={k} style={{display:"flex",alignItems:"center",gap:4,fontSize:10,color:c.tm}}><div style={{width:12,height:12,borderRadius:3,background:v,border:"1px solid "+c.bd}}/>{k}</div>)}</div>
+        {mode===MODES.FILM?<div style={{...sR,background:c.sf,fontWeight:700,fontSize:10,textTransform:"uppercase",letterSpacing:.5,color:c.td,borderLeft:"4px solid transparent"}}><div style={{width:50}}>Scene</div><div style={{width:80}}>Type</div><div style={{flex:1}}>Description</div><div style={{width:50}}>Pages</div><div style={{width:80}}>Cast</div><div style={{width:140}}>Location</div><div style={{width:70}}/></div>
+        :<div style={{...sR,background:c.sf,fontWeight:700,fontSize:10,textTransform:"uppercase",letterSpacing:.5,color:c.td,borderLeft:"4px solid transparent"}}><div style={{width:46}}>Shot</div><div style={{width:54}}>Seq</div><div style={{flex:1}}>Description</div><div style={{width:44}}>Frms</div><div style={{width:64}}>Cmplx</div><div style={{width:64}}>Stage</div><div style={{width:70}}>Assigned</div><div style={{width:70}}/></div>}
+        {sStrips.map(s=>{
+          if(s.type==="break")return <div key={s.id} draggable onDragStart={()=>hDS(strips.indexOf(s))} onDragEnter={()=>hDE(strips.indexOf(s))} onDragEnd={hDD} onDragOver={e=>e.preventDefault()} style={{display:"flex",alignItems:"center",justifyContent:"center",height:30,borderTop:"2px solid "+c.wn,borderBottom:"2px solid "+c.wn,margin:"4px 0",cursor:"grab",gap:8}}><input value={s.label} onChange={e=>upSt(s.id,"label",e.target.value)} style={{background:"transparent",border:"none",color:c.wn,fontWeight:700,fontSize:11,textAlign:"center",width:200,textTransform:"uppercase"}}/><button onClick={()=>rmSt(s.id)} style={{...T,color:c.dg}}>✕</button></div>;
+          const bg=gC(s),isE=editId===s.id;
+          return <div key={s.id} style={{marginBottom:2}}>
+            <div draggable onDragStart={()=>hDS(strips.indexOf(s))} onDragEnter={()=>hDE(strips.indexOf(s))} onDragEnd={hDD} onDragOver={e=>e.preventDefault()} onClick={()=>setEditId(isE?null:s.id)} style={{...sR,background:bg,color:"#0f172a",cursor:"grab",borderLeft:"4px solid "+(isE?c.ac:"transparent")}}>
+              {mode===MODES.FILM?<Fragment><div style={{width:50,fontWeight:700}}>{s.sceneNum}</div><div style={{width:80,fontSize:11,fontWeight:600}}>{s.intExt}</div><div style={{flex:1,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{s.description}</div><div style={{width:50,textAlign:"center",fontWeight:600}}>{s.pageCount}</div><div style={{width:80,fontFamily:"monospace",fontSize:12}}>{s.cast}</div><div style={{width:140,fontSize:11,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{s.location}</div></Fragment>
+              :<Fragment><div style={{width:46,fontWeight:700}}>{s.shotNum}</div><div style={{width:54,fontSize:11,fontWeight:600}}>{s.sequence}</div><div style={{flex:1,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{s.description}</div><div style={{width:44,textAlign:"center",fontWeight:600}}>{s.frames}</div><div style={{width:64,fontSize:11}}>{s.complexity}</div><div style={{width:64,fontSize:11,fontWeight:600}}>{s.stage}</div><div style={{width:70,fontSize:11}}>{s.assignedTo}</div></Fragment>}
+              <div style={{width:70,display:"flex",gap:4,justifyContent:"flex-end"}}><button onClick={e=>{e.stopPropagation();dpSt(s.id);}} style={{...T,color:"#0f172a"}}>⧉</button><button onClick={e=>{e.stopPropagation();rmSt(s.id);}} style={{...T,color:"#dc2626"}}>✕</button></div>
+            </div>
+            {isE&&<div style={{background:c.sf,padding:14,borderRadius:"0 0 6px 6px",borderLeft:"4px solid "+c.ac}}>
+              {mode===MODES.FILM?<div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+                <label style={L}>Scene # <input style={I} value={s.sceneNum} onChange={e=>upSt(s.id,"sceneNum",e.target.value)}/></label>
+                <label style={L}>Type <select style={I} value={s.intExt} onChange={e=>upSt(s.id,"intExt",e.target.value)}>{Object.keys(FILM_COLORS).map(k=><option key={k}>{k}</option>)}</select></label>
+                <label style={{...L,gridColumn:"1/3"}}>Description <input style={I} value={s.description} onChange={e=>upSt(s.id,"description",e.target.value)}/></label>
+                <label style={L}>Pages <select style={I} value={s.pageCount} onChange={e=>upSt(s.id,"pageCount",e.target.value)}>{PG_OPTS.map(p=><option key={p}>{p}</option>)}</select></label>
+                <label style={L}>Cast <input style={I} value={s.cast} onChange={e=>upSt(s.id,"cast",e.target.value)}/></label>
+                <label style={{...L,gridColumn:"1/3"}}>Location <input style={I} value={s.location} onChange={e=>upSt(s.id,"location",e.target.value)}/></label>
+              </div>:<div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+                <label style={L}>Shot # <input style={I} value={s.shotNum} onChange={e=>upSt(s.id,"shotNum",e.target.value)}/></label>
+                <label style={L}>Sequence <input style={I} value={s.sequence} onChange={e=>upSt(s.id,"sequence",e.target.value)}/></label>
+                <label style={{...L,gridColumn:"1/3"}}>Description <input style={I} value={s.description} onChange={e=>upSt(s.id,"description",e.target.value)}/></label>
+                <label style={L}>Frames <input style={I} type="number" value={s.frames} onChange={e=>upSt(s.id,"frames",parseInt(e.target.value)||0)}/></label>
+                <label style={L}>Complexity <select style={I} value={s.complexity} onChange={e=>upSt(s.id,"complexity",e.target.value)}>{COMPLEXITY.map(x=><option key={x}>{x}</option>)}</select></label>
+                <label style={L}>Stage <select style={I} value={s.stage} onChange={e=>upSt(s.id,"stage",e.target.value)}>{STAGE_ORDER.map(k=><option key={k}>{k}</option>)}</select></label>
+                <label style={L}>Assigned <input style={I} value={s.assignedTo} onChange={e=>upSt(s.id,"assignedTo",e.target.value)}/></label>
+                <label style={L}>Target <input style={I} type="date" value={s.targetDate} onChange={e=>upSt(s.id,"targetDate",e.target.value)}/></label>
+                <label style={L}>Duration <input style={I} type="number" min="1" value={s.durationDays} onChange={e=>upSt(s.id,"durationDays",parseInt(e.target.value)||1)}/></label>
+              </div>}
+            </div>}
+          </div>;
+        })}
+        {sStrips.filter(s=>s.type==="strip").length===0&&<div style={{padding:40,textAlign:"center",color:c.tf}}>{isFlt?"No strips match.":"No strips yet."}</div>}
+      </div>}
+
+      {/* Actions */}
+      <div style={{display:"flex",gap:8,marginTop:16,flexWrap:"wrap"}}>
+        {view===VIEWS.BOARD&&<Fragment><button onClick={addSt} style={{...B,background:c.ac,color:"#fff"}}>+ Add Strip</button><button onClick={addBk} style={{...B,background:c.wn,color:"#0f172a"}}>+ Day Break</button></Fragment>}
+        <button onClick={exportCSV} style={{...B,background:c.sf,color:c.tm,border:"1px solid "+c.bd}}>Export CSV</button>
+        <button onClick={exportPDF} style={{...B,background:c.sf,color:c.tm,border:"1px solid "+c.bd}}>Export PDF</button>
+      </div>
+      <p style={{fontSize:10,color:c.tf,marginTop:14}}>Auto-saves every 2 seconds. PDF export includes all sections.</p>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
